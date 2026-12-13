@@ -12,6 +12,7 @@ Accessibility is never cut for size or speed. The section "What a new view provi
 - `app/src/workbench/inlay_hints_accessibility.rs`: Read Line with Inlay Hints. `app/src/terminal/accessible_buffer.rs`: the terminal buffer as lines for the accessible view.
 - `app/src/workbench/action_bar.rs`: keyboard navigation of every action bar (actionbar.ts). `app/src/workbench/part_navigation.rs`: F6 and Shift+F6 between parts (navigationActions.ts).
 - `app/src/workbench/themes.rs::host_color_scheme` and `app/src/theme.rs::ThemeKind`: High Contrast.
+- `native/vendor/accesskit_macos`: the adapter gpui-fast's `gpui_macos` gives a window, as a copy of the 0.26.3 release with 0.27.2's `native/vendor/accesskit_macos/src/subclass.rs` (`native/vendor/README.md`). On macOS it subclasses the window's view at runtime, and AppKit's Touch Bar finder observes that view with key-value observing, so the adapter must not set the view's class back when it drops.
 
 ## The accessibility tree
 
