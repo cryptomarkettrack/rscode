@@ -48,8 +48,11 @@ gpui_linux = { path = "vendor/gpui-fast/crates/gpui_linux" }
 gpui_windows = { path = "vendor/gpui-fast/crates/gpui_windows" }
 
 # onig 6.5.3 with a search or match error read as no match, where the crate panics (vendor/README.md).
+# accesskit_macos 0.26.3 with 0.27.2's src/subclass.rs, which leaves the view's class alone when AppKit has observed
+# it (vendor/README.md).
 [patch.crates-io]
 onig = { path = "vendor/onig" }
+accesskit_macos = { path = "vendor/accesskit_macos" }
 
 # Dependencies (GPUI included) at opt-level 1, the port's crates at 0: settings_editor tests 21.5 s -> 4.3 s (port/notes.md "Build speed").
 [profile.dev.package."*"]
