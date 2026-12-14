@@ -12,11 +12,10 @@ Accessibility is never cut for size or speed. The section "What a new view provi
 - `app/src/workbench/inlay_hints_accessibility.rs`: Read Line with Inlay Hints. `app/src/terminal/accessible_buffer.rs`: the terminal buffer as lines for the accessible view.
 - `app/src/workbench/action_bar.rs`: keyboard navigation of every action bar (actionbar.ts). `app/src/workbench/part_navigation.rs`: F6 and Shift+F6 between parts (navigationActions.ts).
 - `app/src/workbench/themes.rs::host_color_scheme` and `app/src/theme.rs::ThemeKind`: High Contrast.
-- `native/vendor/accesskit_macos`: the adapter gpui-fast's `gpui_macos` gives a window, as a copy of the 0.26.3 release with 0.27.2's `native/vendor/accesskit_macos/src/subclass.rs` (`native/vendor/README.md`). On macOS it subclasses the window's view at runtime, and AppKit's Touch Bar finder observes that view with key-value observing, so the adapter must not set the view's class back when it drops.
 
 ## The accessibility tree
 
-GPUI builds an AccessKit tree from the elements of each frame and hands it to the platform adapter. The guide is the module header of `native/vendor/gpui-fast/crates/gpui/src/_accessibility.rs`.
+GPUI builds an AccessKit tree from the elements of each frame and hands it to the platform adapter. The architecture is the module header of `native/vendor/gpui-fast/crates/gpui/src/window/a11y.rs`; the guide is the Accessibility chapter of the GPUI documentation it links to.
 
 **Invariant:** an element is a node of the tree only when it has an id and a role: `div().id(..).role(Role::Button)`. An element with one of the two missing does not exist for VoiceOver, however it looks.
 
