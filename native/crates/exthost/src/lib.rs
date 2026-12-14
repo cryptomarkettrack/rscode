@@ -38,7 +38,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use frame::{Frame, FrameReader, FrameType, encode_frame};
@@ -115,6 +115,9 @@ fn bun_supported(version_output: &str) -> bool {
 
 /// Why `exe` cannot run the extension host, or None when it can. Only Bun is checked: Node is the control.
 fn bun_version_error(exe: &Path) -> Option<String> {
+    let (major, minor, patch) = MIN_BUN_VERSION;
+    let needs = format!("the extension host needs Bun {major}.{minor}.{patch} or newer");
+    let remedy = format!("the packaged app bundles Bun {major}.{minor}.{patch}, or put a newer Bun first on PATH");
     let mut version = Command::new(exe);
     version.arg("--version");
     hide_console(&mut version);
@@ -125,33 +128,28 @@ fn bun_version_error(exe: &Path) -> Option<String> {
             if bun_supported(found) {
                 None
             } else {
-                Some(format!(
-                    "the extension host needs Bun 1.4.5 or newer (found {found} at {}); the packaged app bundles Bun 1.4.5, or put a newer Bun first on PATH",
-                    exe.display()
-                ))
+                Some(format!("{needs} (found {found} at {}); {remedy}", exe.display()))
             }
         }
-        Ok(_) => Some(format!(
-            "the extension host needs Bun 1.4.5 or newer: `{} --version` failed; the packaged app bundles Bun 1.4.5, or put a newer Bun first on PATH",
-            exe.display()
-        )),
-        Err(error) => Some(format!(
-            "the extension host needs Bun 1.4.5 or newer (no Bun runs at {}: {error}); the packaged app bundles Bun 1.4.5, or install Bun 1.4.5 or newer and put it first on PATH",
-            exe.display()
-        )),
+        Ok(_) => Some(format!("{needs}: `{} --version` failed; {remedy}", exe.display())),
+        Err(error) => Some(format!("{needs} (no Bun runs at {}: {error}); {remedy}", exe.display())),
     }
 }
 
-/// Refuses an unsupported Bun before spawning the host, once per process (every window starts a host).
+/// Refuses an unsupported Bun before spawning the host. Only a passed check is cached (every window starts a
+/// host), so upgrading Bun in place and restarting the extension host needs no app restart.
 fn check_bun_version(runtime: Runtime) -> anyhow::Result<()> {
-    if runtime != Runtime::Bun {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SUPPORTED: AtomicBool = AtomicBool::new(false);
+    if runtime != Runtime::Bun || SUPPORTED.load(Ordering::Relaxed) {
         return Ok(());
     }
-    static ERROR: OnceLock<Option<String>> = OnceLock::new();
-    let error = ERROR.get_or_init(|| bun_version_error(&runtime.executable()));
-    match error {
-        None => Ok(()),
-        Some(message) => Err(anyhow::anyhow!(message.clone())),
+    match bun_version_error(&runtime.executable()) {
+        None => {
+            SUPPORTED.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        Some(message) => Err(anyhow::anyhow!(message)),
     }
 }
 
