@@ -38,7 +38,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use frame::{Frame, FrameReader, FrameType, encode_frame};
@@ -92,6 +92,66 @@ impl Runtime {
             Runtime::Bun => &["--conditions=module-sync"],
             Runtime::Node => &[],
         }
+    }
+}
+
+/// The oldest Bun the extension host runs on: `--conditions=module-sync` and the require interceptor's Bun path
+/// (port/notes.md "Bun (1.4.5)") need it, and package-app bundles exactly this version. An older Bun on PATH
+/// loads the git extension's native modules through the interceptor as MODULE_NOT_FOUND, failing the extension
+/// without naming the cause.
+const MIN_BUN_VERSION: (u32, u32, u32) = (1, 4, 5);
+
+/// The version in `bun --version` output ("1.4.5", with any suffix after the number ignored).
+fn parse_version(output: &str) -> Option<(u32, u32, u32)> {
+    let start = output.find(|c: char| c.is_ascii_digit())?;
+    let number: String = output[start..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let mut numbers = number.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    Some((numbers.next()?, numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)))
+}
+
+fn bun_supported(version_output: &str) -> bool {
+    parse_version(version_output).is_some_and(|version| version >= MIN_BUN_VERSION)
+}
+
+/// Why `exe` cannot run the extension host, or None when it can. Only Bun is checked: Node is the control.
+fn bun_version_error(exe: &Path) -> Option<String> {
+    let mut version = Command::new(exe);
+    version.arg("--version");
+    hide_console(&mut version);
+    match version.output() {
+        Ok(output) if output.status.success() => {
+            let found = String::from_utf8_lossy(&output.stdout);
+            let found = found.trim();
+            if bun_supported(found) {
+                None
+            } else {
+                Some(format!(
+                    "the extension host needs Bun 1.4.5 or newer (found {found} at {}); the packaged app bundles Bun 1.4.5, or put a newer Bun first on PATH",
+                    exe.display()
+                ))
+            }
+        }
+        Ok(_) => Some(format!(
+            "the extension host needs Bun 1.4.5 or newer: `{} --version` failed; the packaged app bundles Bun 1.4.5, or put a newer Bun first on PATH",
+            exe.display()
+        )),
+        Err(error) => Some(format!(
+            "the extension host needs Bun 1.4.5 or newer (no Bun runs at {}: {error}); the packaged app bundles Bun 1.4.5, or install Bun 1.4.5 or newer and put it first on PATH",
+            exe.display()
+        )),
+    }
+}
+
+/// Refuses an unsupported Bun before spawning the host, once per process (every window starts a host).
+fn check_bun_version(runtime: Runtime) -> anyhow::Result<()> {
+    if runtime != Runtime::Bun {
+        return Ok(());
+    }
+    static ERROR: OnceLock<Option<String>> = OnceLock::new();
+    let error = ERROR.get_or_init(|| bun_version_error(&runtime.executable()));
+    match error {
+        None => Ok(()),
+        Some(message) => Err(anyhow::anyhow!(message.clone())),
     }
 }
 
@@ -205,6 +265,7 @@ pub struct HostOptions<'a> {
 impl ExtensionHost {
     /// Starts the host and completes the handshake with `init_data` (an `IExtensionHostInitData`).
     pub fn start(options: HostOptions, init_data: &serde_json::Value) -> anyhow::Result<Self> {
+        check_bun_version(options.runtime)?;
         #[cfg(unix)]
         let socket_path = std::env::temp_dir().join(format!("vscode-gpui-exthost-{}-{}.sock", std::process::id(), unique()));
         // A killed earlier process with the same (reused) pid leaves its socket file; bind fails with EADDRINUSE.
@@ -374,4 +435,30 @@ fn unique() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `bun --version` output and the gate the extension host start applies to it. The packaged app bundles
+    /// 1.4.5; an older Bun on PATH (a development run) must be refused by name, not by a missing native module.
+    #[test]
+    fn bun_versions_at_least_1_4_5_are_supported() {
+        for supported in ["1.4.5\n", "1.4.6", "1.5.0", "2.0.0", "1.4.5-canary.20240101"] {
+            assert!(bun_supported(supported), "{supported:?}");
+        }
+        for unsupported in ["1.4.4", "1.4.0\n", "1.3.9", "0.9.0", "", "no version here"] {
+            assert!(!bun_supported(unsupported), "{unsupported:?}");
+        }
+        assert_eq!(parse_version("1.42.7"), Some((1, 42, 7)));
+    }
+
+    #[test]
+    fn a_missing_bun_reports_the_version_it_needs() {
+        let exe = Path::new("bun-that-does-not-exist-42");
+        let error = bun_version_error(exe).expect("no such executable");
+        assert!(error.contains("1.4.5"), "{error}");
+        assert!(error.contains("bun-that-does-not-exist-42"), "{error}");
+    }
 }
